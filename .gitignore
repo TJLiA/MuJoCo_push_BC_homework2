@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+.pytest_cache/
+.mypy_cache/
+.cache/
+.env*
+*.pem
+*.key
+credentials*.json
+data/
+frames/
+tmp/
+*.mp4
+!media/demo.mp4
+*.bundle

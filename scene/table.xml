@@ -1,0 +1,38 @@
+<mujoco model="two-axis rail pusher">
+  <compiler angle="degree"/>
+  <option timestep="0.002" integrator="implicitfast"/>
+  <visual>
+    <global offwidth="960" offheight="540"/>
+    <quality shadowsize="2048"/>
+    <headlight diffuse=".45 .45 .45" ambient=".4 .4 .4"/>
+  </visual>
+  <default>
+    <joint type="slide" limited="true"/>
+    <geom type="box" contype="0" conaffinity="0"/>
+    <velocity kv="20" ctrlrange="-.16 .16" forcerange="-5 5"/>
+  </default>
+  <worldbody>
+    <light pos="-.3 -.35 .9" dir=".2 .3 -1" directional="true"/>
+    <camera name="desk" pos="-.02 -.48 .69" xyaxes="1 0 0  0 .82 .57" fovy="26"/>
+    <geom name="desk_top" pos="0 0 -.018" size=".35 .16 .018" rgba=".27 .34 .41 1"/>
+    <geom pos="0 .027 .001" size=".32 .002 .001" rgba=".65 .74 .79 1"/>
+    <geom pos="0 -.027 .001" size=".32 .002 .001" rgba=".65 .74 .79 1"/>
+    <body name="goal" mocap="true" pos=".15 0 .003">
+      <geom size=".01 .055 .001" rgba=".18 .92 .40 1"/>
+    </body>
+    <body name="pusher" pos="0 0 .026">
+      <joint name="x" axis="1 0 0" range="-.30 .28" damping=".10"/>
+      <joint name="y" axis="0 1 0" range="-.12 .12" damping=".10"/>
+      <geom name="tip" type="cylinder" size=".014 .023" mass=".09" contype="1" conaffinity="2" rgba=".16 .66 1 1"/>
+    </body>
+    <body name="slider" pos="0 0 .022">
+      <joint name="rail" axis="1 0 0" range="-.18 .29" damping="1.25" frictionloss=".025"/>
+      <geom name="block" size=".023 .021 .018" mass=".10" contype="2" conaffinity="1" rgba=".99 .49 .10 1"/>
+      <geom pos="0 0 .0185" size=".0015 .019 .0006" rgba=".19 .12 .09 1" mass=".0001"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <velocity name="drive_x" joint="x"/>
+    <velocity name="drive_y" joint="y"/>
+  </actuator>
+</mujoco>
