@@ -7,14 +7,14 @@ import os
 import tempfile
 
 import imageio_ffmpeg as ffmpeg
-import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .camera import HEIGHT as H, WIDTH as W, render
 from .experiment import RESULTS, controller, read_csv
-from .task import Desk, ROOT
+from .task import Desk, ROOT, REST_MPS, TOL_M
 
-W, H, FPS = 960, 540, 25
+FPS = 25
 FINAL = ROOT / "media/demo.mp4"
 LABEL = {"expert": "规则专家", "bc10": "行为克隆 · 10 条示范",
          "bc30": "行为克隆 · 30 条示范", "bc100": "行为克隆 · 100 条示范"}
@@ -31,12 +31,6 @@ def font(size):
         if path and Path(path).is_file():
             return ImageFont.truetype(path, size)
     raise RuntimeError("请用 PUSHBC_FONT 指定中文字体路径")
-
-
-def render(renderer, env):
-    mujoco.mj_kinematics(env.model, env.data)
-    renderer.update_scene(env.data, camera="desk")
-    return Image.fromarray(renderer.render())
 
 
 def caption(image, heading, sub, footer):
@@ -76,7 +70,7 @@ def decode(path, frames, contact_sheet=None):
                 rgb = np.frombuffer(pixels, np.uint8).reshape(H, W, 3)[90:-55:2, ::2]
                 red, green, blue = rgb.astype(float).transpose(2, 0, 1)
                 masks = ((red > 1.28 * green) & (green > 1.35 * blue) & (red > 95),
-                         (blue > 1.45 * red) & (green > 1.2 * red) & (blue > 95))
+                         (blue > 2.0 * red) & (blue > 1.2 * green) & (blue > 95))
                 for mask, track in zip(masks, (block_x, tip_x)):
                     _, xs = np.nonzero(mask)
                     if len(xs) < 15:
@@ -107,7 +101,7 @@ def decode(path, frames, contact_sheet=None):
                 resolution=f"{W}x{H}", codec=meta["codec"], bytes=size)
 
 
-def clip(env, renderer, send, policy_name, seed, seconds):
+def clip(env, send, policy_name, seed, seconds):
     # 测量实际步数后，用同一种子再次闭环运行并按展示时长取帧。
     policy = controller(policy_name)
     run = env.rollout(policy, seed)
@@ -116,10 +110,16 @@ def clip(env, renderer, send, policy_name, seed, seconds):
     def frame(desk, idx):
         if idx not in indices:
             return
-        image = render(renderer, desk)
+        image = render(desk)
         error_mm = 1000 * (desk.goal - desk.data.qpos[2])
+        speed = abs(desk.data.qvel[2])
+        status = "推头接近滑块" if desk.data.ncon == 0 else "接触推移"
+        if abs(error_mm) <= TOL_M * 1000 and speed <= REST_MPS:
+            status = "目标区内停稳计时"
+        if idx == run["steps"] and run["success"]:
+            status = "已连续停稳 0.50 秒"
         caption(image, LABEL[policy_name], f"场景 {seed}   /   仿真时刻 {desk.data.time:.2f} s",
-                f"蓝色推头   ·   橙色滑块   ·   绿色目标带         目标 − 滑块  {error_mm:+.1f} mm")
+                f"{status}      目标 − 滑块  {error_mm:+.1f} mm      滑块速率  {1000 * speed:.1f} mm/s")
         for _ in range(indices[idx]):
             send(image)
 
@@ -152,9 +152,9 @@ def make_video(path=FINAL, smoke=False):
     env = Desk()
     with tempfile.TemporaryDirectory(dir=path.parent) as directory:
         tmp = Path(directory) / path.name
-        with mujoco.Renderer(env.model, height=H, width=W) as renderer, writer(tmp) as send:
+        with writer(tmp) as send:
             if smoke:
-                run = clip(env, renderer, send, "expert", 7, 3)
+                run = clip(env, send, "expert", 7, 3)
                 if (not run["success"] or run["peak_normal_N"] <= 0
                         or run["block_end_m"] - run["block_start_m"] < .06):
                     raise RuntimeError(run)
@@ -162,13 +162,13 @@ def make_video(path=FINAL, smoke=False):
                 duration = 3
             else:
                 env.reset(9000)
-                intro = caption(render(renderer, env), "两轴桌面机器人推块定位",
+                intro = caption(render(env), "两轴桌面机器人推块定位",
                                 "蓝色推头对准橙块左侧，沿导轨向右推移",
                                 "让滑块顶面的中心线停在绿色目标带内，并连续停稳半秒。")
                 for _ in range(4 * FPS):
                     send(intro)
                 for name, seed in [("expert", 9000), ("bc100", 9000), ("bc100", 9001)]:
-                    clip(env, renderer, send, name, seed, 9)
+                    clip(env, send, name, seed, 9)
                 end = result_card()
                 for _ in range(6 * FPS):
                     send(end)

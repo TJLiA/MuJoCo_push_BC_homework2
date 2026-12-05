@@ -4,15 +4,26 @@
 
 <!-- video -->
 
-提交视频须在仿真、编码和解码验证通过后生成。预定路径为 `media/demo.mp4`。
+[观看提交视频](media/demo.mp4) · H.264 · 37.0 秒 · 960x540 · 357,801 字节。
 
 <!-- /video -->
 
 <!-- results -->
 
-尚无实测数据。运行下方完整流程后，此处会写入四个控制器的闭环实测表和比较结论。
+| 控制器 | 成功回合 / 总数 | 成功率 | 全回合平均终点误差 |
+|---|---:|---:|---:|
+| expert | 60 / 60 | 100.0% | 0.80 mm |
+| bc10 | 60 / 60 | 100.0% | 2.58 mm |
+| bc30 | 60 / 60 | 100.0% | 2.65 mm |
+| bc100 | 60 / 60 | 100.0% | 1.39 mm |
+
+从 10 条增加到 30、100 条示范，成功率依次为 100.00% → 100.00% → 100.00%，全回合平均终点误差依次为 2.58 mm → 2.65 mm → 1.39 mm。
+三个模型的成功率持平。
+30 条模型的平均误差略高于 10 条模型，100 条模型最低。增加示范对定位精度的改善并不单调。
 
 <!-- /results -->
+
+实测明细见[逐回合结果](results/episodes.csv)、[汇总表](results/summary.csv)和[验证集损失](results/training.csv)。
 
 ## 快速开始
 
@@ -26,7 +37,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-**路径 A · 加载现有模型。** 需要仓库内已有 `models/bc100.npz`。以下命令加载保存的参数，现场运行一次，并导出该起点的短片。只看数值时省略 `--video tmp/one.mp4`。
+**路径 A · 加载现有模型。** 仓库已附训练好的 [BC100 模型](models/bc100.npz)。以下命令加载保存的参数，现场运行一次，并导出该起点的短片。只看数值时省略 `--video tmp/one.mp4`。
 
 ```bash
 python -m pushbc demo --policy bc100 --seed 9000 --video tmp/one.mp4
@@ -47,7 +58,7 @@ open media/demo.mp4
 
 [场景 XML](scene/table.xml) 中，推头有两个正交的 slide 关节，速度执行器在 X、Y 方向施力跟踪指令，单轴力限幅 ±5 N。蓝色圆柱半径为 14 mm。滑块质量约 0.10 kg，半长 23 mm，只有一个沿 X 的被动关节。关节阻尼为 1.25 N·s/m，干摩擦参数为 0.025 N。两条银线画出导轨，绿色带的宽度为 20 mm，均不参与碰撞。MuJoCo 只计算推头和滑块之间的接触。绿带从滑块两侧露出，仍能看到中心线是否对齐。
 
-每局初始化时设定三个关节的位置并清零速度。滑块起点均匀取自 −105 至 −40 mm，推头起点还要向左退 60 至 140 mm，侧向偏移量为 ±45 至 ±100 mm。目标从滑块起点向右偏移 85 至 200 mm。最右目标为 160 mm，仍在滑块 290 mm 的右行程内。重置后策略只能通过 `data.ctrl` 驱动推头，接触力由物理引擎求解。相机固定，观察画面与策略输入相互独立。
+每局初始化时设定三个关节的位置并清零速度。滑块起点均匀取自 −105 至 −40 mm，推头起点还要向左退 60 至 140 mm，侧向偏移绝对值为 45 至 100 mm，正负方向等概率。目标从滑块起点向右偏移 85 至 200 mm。最右目标为 160 mm，仍在滑块 290 mm 的右行程内。重置后策略只能通过 `data.ctrl` 驱动推头，接触力由物理引擎求解。相机固定，观察画面与策略输入相互独立。
 
 ## 输入、动作与规则专家
 
@@ -94,9 +105,9 @@ open media/demo.mp4
 | `scene/table.xml` | 关节、执行器、接触与固定机位 | 手写 MJCF |
 | `pushbc/task.py` | 环境、专家、成功判定与闭环运行器 | 源码 |
 | `pushbc/experiment.py` | 采集、训练、推理、评估和汇总 | 源码 |
-| `pushbc/movie.py` | 单帧渲染、字幕、编码与解码 | 源码 |
+| `pushbc/camera.py`、`pushbc/movie.py` | MJCF 固定相机投影、字幕、流式编码与解码 | 源码 |
 | `pushbc/__main__.py` | 命令入口和验收 | 源码 |
-| `requirements.txt` | Python 直接依赖版本 | 环境清单 |
+| `requirements.txt` | 直接依赖与已验证的间接依赖版本 | 环境清单 |
 | `data/demonstrations.npz` | 带轨迹边界的原始示范，按需重建 | `python -m pushbc collect` |
 | `models/bc{10,30,100}.npz` | 含预处理的三个数值模型 | `python -m pushbc train` |
 | `results/training.csv` | 数据量、入选轮次和验证 MSE | `python -m pushbc train` |
@@ -119,10 +130,10 @@ python -m pushbc verify
 open tmp/video-check.jpg
 ```
 
-导出视频时采用固定相机和流式 H.264 编码。展示片段按时长重采样，字幕的“仿真时刻”表示物理时间。日常训练和评估只计算物理与控制。macOS 使用系统中文字体；其他平台可把 `PUSHBC_FONT` 指向本地中文字体。关于 Python 原生绑定和速度执行器，可查阅 [MuJoCo Python 文档](https://mujoco.readthedocs.io/en/3.3.7/python.html) 和 [MJCF 参考](https://mujoco.readthedocs.io/en/3.3.7/XMLreference.html)。
+视频逐帧读取 MuJoCo 算出的几何位姿，按 XML 中 desk 相机的位姿与视场角投影，在 CPU 上绘制长方体与圆柱体，再流式编码 H.264。这个实现可在没有 macOS 图形连接的终端中运行。展示片段按时长重采样，字幕的“仿真时刻”表示物理时间。日常训练和评估只计算物理与控制。macOS 使用系统中文字体；其他平台可把 `PUSHBC_FONT` 指向本地中文字体。关于 Python 原生绑定和速度执行器，可查阅 [MuJoCo Python 文档](https://mujoco.readthedocs.io/en/3.3.7/python.html) 和 [MJCF 参考](https://mujoco.readthedocs.io/en/3.3.7/XMLreference.html)。
 
 ## 面向课堂的演示顺序
 
 先指着绿带解释“要把滑块中心推到哪里”，再播放同一起点的两种控制方式。展示 `task.py` 中唯一的动作写入口和求接触力的位置，再展示 `Policy.__call__` 如何用六个数算出两个速度。最后打开逐回合 CSV，按同一 seed 对比四行，再用汇总表回答“增加示范有没有帮助”。
 
-课程截止为北京时间 **2026 年 12 月 8 日前**。提交前应确认视频、模型、CSV 和运行日志均已生成。私有仓库需给老师访问权限，亦可提交从最终 Git 提交导出的源码压缩包。课程 PDF 由作者后续单独制作。
+课程截止为北京时间 **2026 年 12 月 8 日前**。交付仓库已包含视频、模型、CSV 和运行日志。私有仓库需给老师访问权限，亦可提交从最终 Git 提交导出的源码压缩包。课程 PDF 由作者后续单独制作。

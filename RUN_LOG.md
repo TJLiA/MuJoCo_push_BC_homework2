@@ -19,60 +19,71 @@
 | 11 | 在独立临时目录执行 `git init -b main`，明确暂存项目源码；执行 `git diff --cached --check`、`git commit`、`git bundle create` | 已创建源码提交。项目未发现已配置 Git 作者，提交使用仅限本次命令的 Coursework Workspace 和 coursework@localhost。未更改全局配置。 |
 | 12 | `git bundle verify`、`git clone -b main`、`git fsck --full`、对照克隆文件和原文件的字节内容 | 源码快照可以独立克隆。快照库分支 main，工作树干净，无 GitHub 远端。 |
 
+## 恢复依赖后的实机验证
+
+2026-12-05 14:47 CST 用户已在普通终端装好依赖。继续使用同一个 .venv，`python -m pip check` 通过。以下为实际执行经过。
+
+1. `python -m pushbc smoke` 的物理运行表明种子 7 首次接触于 0.602 s，法向接触力峰值 0.814 N，滑块从 −64.369 mm 推至 54.344 mm，位移 118.713 mm。终点误差 0.806 mm，2.304 s 完成保持判定。
+2. macOS CGL 创建离屏渲染器报 `invalid CoreGraphics connection`。改为用 MJCF 固定相机参数与 MuJoCo 几何位姿逐帧投影，以 Pillow 在 CPU 上绘制。最初的像素检查把部分绿色目标带也计入了蓝色推头；按蓝色强于绿色修正后，75 帧短片通过解码。检查首中末帧能看见接近、接触推移、进入目标带并停稳，然后才开始批量实验。
+3. `python -m pushbc all` 完成开发集、示范、训练、统一测试和视频导出。120 条示范共 14,376 个控制步，100 条训练轨迹共 12,002 步，独立的 20 条验证轨迹共 2,374 步。开发集 20/20，训练池与验证池的专家合计 120/120。
+4. 本机 Accelerate 在有界随机矩阵乘法中也会报告浮点警告，逐元素求积与 BLAS 的结果最大偏差实测为 0。训练时逐轮检查损失及验证误差有限，仅在 macOS 上过滤该调用点的对应告警。用独立的 NumPy 求和实现复核整份验证集的导出策略预测，然后原样重跑所有阶段。两次运行的训练参数、种子、成功次数和汇总表显示精度一致；未根据最终测试结果改动控制规则、数据划分或训练超参数。
+
 ## 实验执行记录
 
 <!-- run -->
 
-此处等待 `python -m pushbc all` 成功结束后写入真实的时间、依赖版本、开发集表现、统一测试结果和视频规格。当前会话尚未验证 MuJoCo 真实接触、模型训练与加载、测试成功率或 MP4。
+运行开始于 2026-12-05T14:50:47+08:00。
+Python 3.12.14，arm64，macOS-27.0-arm64-arm-64bit。
+依赖版本 mujoco 3.3.7、numpy 2.2.6、scikit-learn 1.7.2、Pillow 11.3.0、imageio-ffmpeg 0.6.0、scipy 1.18.1、threadpoolctl 3.8.0。
+
+- `smoke` 完成。{'file': 'smoke.mp4', 'frames': 75, 'seconds': 3.0, 'resolution': '960x540', 'codec': 'h264', 'bytes': 53360}
+- `dev` 完成。专家开发集 20/20
+- `collect` 完成。
+- `train` 完成。
+- `evaluate` 完成。
+- `video` 完成。{'file': 'demo.mp4', 'frames': 925, 'seconds': 37.0, 'resolution': '960x540', 'codec': 'h264', 'bytes': 357801}
+- `verify` 完成。{'episodes': 240, 'verified_video': {'file': 'demo.mp4', 'frames': 925, 'seconds': 37.0, 'resolution': '960x540', 'codec': 'h264', 'bytes': 357801}}
+
+| 控制器 | 成功回合 / 总数 | 成功率 | 全回合平均终点误差 |
+|---|---:|---:|---:|
+| expert | 60 / 60 | 100.0% | 0.80 mm |
+| bc10 | 60 / 60 | 100.0% | 2.58 mm |
+| bc30 | 60 / 60 | 100.0% | 2.65 mm |
+| bc100 | 60 / 60 | 100.0% | 1.39 mm |
+
+从 10 条增加到 30、100 条示范，成功率依次为 100.00% → 100.00% → 100.00%，全回合平均终点误差依次为 2.58 mm → 2.65 mm → 1.39 mm。
+三个模型的成功率持平。
+30 条模型的平均误差略高于 10 条模型，100 条模型最低。增加示范对定位精度的改善并不单调。
 
 <!-- /run -->
 
 ## 交付清单和空间
 
-场景、控制器、实验、视频和命令入口的路径与作用见 [README.md](README.md)。开发种子 7、100–119，训练种子 1000–1099，验证种子 2000–2019，测试种子 9000–9059，网络种子 42。直接依赖锁定版本见 [requirements.txt](requirements.txt)。短片、示范、缓存、虚拟环境与逐帧图像列在 Git 忽略规则中。提交用视频路径单独放行。
+场景、控制器、实验、视频和命令入口的路径与作用见 [README.md](README.md)。开发种子 7、100–119，训练种子 1000–1099，验证种子 2000–2019，测试种子 9000–9059，网络种子 42。直接依赖与已验证的间接依赖版本见 [requirements.txt](requirements.txt)。短片、示范、缓存、虚拟环境与逐帧图像列在 Git 忽略规则中。提交用视频路径单独放行。
 
 <!-- size -->
 
-项目交付文件共 10 个，内容合计 44,134 字节。虚拟环境单独占用 12,728 KiB（du -sk）。Git 数据库、外层 bundle、示范缓存和临时文件单独计算。
+项目交付文件共 19 个，内容合计 502,393 字节。虚拟环境单独占用 317,564 KiB（du -sk）。Git 数据库、外层 bundle、示范缓存和临时文件单独计算。
 
 <!-- /size -->
 
-## 恢复操作 · 以下命令供联网终端使用
-
-本次环境已创建。以下命令可在工作区根目录依次补装依赖、运行全部实验、复验和播放。全流程会写回 README 的结果表、视频链接和上述实验记录。
-
-```bash
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pushbc all
-python -m pushbc demo --policy bc100 --seed 9000
-python -m pushbc verify
-open media/demo.mp4
-```
-
 ## 本地 Git 和发布
 
-本目录中的 `mujoco-push-bc.bundle` 是完整 Git 源码快照。可用 `git bundle list-heads mujoco-push-bc.bundle` 查看提交哈希。在普通终端恢复本目录的 Git 元数据时，先确认仍无 .git，然后执行以下命令。mixed reset 保留磁盘上的文件，可在完成实验后再暂存新产物。
+交付文件都已纳入 main 分支。当前受管工作区不能创建根目录的 .git，提交在独立签出中完成。随交付提供的 `mujoco-push-bc.bundle` 含完整历史，可在普通终端从当前目录执行以下命令获得可直接使用的 Git 仓库。
 
 ```bash
-git init -b main
-git fetch ./mujoco-push-bc.bundle main
-git reset --mixed FETCH_HEAD
+git clone -o snapshot -b main ./mujoco-push-bc.bundle ../mujoco-push-bc
+cd ../mujoco-push-bc
 git status --short --branch
 ```
 
-也可以在相邻的空目录克隆：`git clone -o snapshot -b main ./mujoco-push-bc.bundle ../mujoco-push-bc`。这种方式会得到新的工作目录，按 README 的快速开始重建 .venv。
-
-**供实验通过后使用。** 先用 `git add` 明确纳入实际产物，检查文件清单，再提交。在安装 gh 并登录自己的 GitHub 账号、确认私有仓库名可用后，才运行创建命令。先前本机无 Git 作者配置，正式署名可在本项目中用 `git config user.name` 和 `git config user.email` 设置。
+**远端发布命令供参考。** 本次工作区起始无远端，环境中未找到 gh，无法确认 GitHub 账号，尚未创建 GitHub 仓库或推送。若需发布，请在安装 GitHub CLI 的终端登录，确认是本人账号且仓库名可用后，在上述新签出中执行：
 
 ```bash
-git add README.md RUN_LOG.md models/ results/ media/demo.mp4
-git diff --cached --stat
-git commit -m "保存行为克隆模型、闭环实验结果和演示视频"
-gh auth status
+gh auth login
 gh repo create mujoco-push-bc --private --source=. --remote=origin --push
 git rev-parse HEAD
 git ls-remote origin refs/heads/main
 ```
 
-本次尚未向 GitHub 创建仓库或推送。私有仓库需给老师访问权限；也可在最终提交后用 `git archive -o ../mujoco-push-bc.zip HEAD` 导出源码、模型、CSV 和视频。课程 PDF 后续单独制作。
+私有仓库需给老师访问权限，也可提交从最终 Git 提交导出的 `mujoco-push-bc.zip`。课程 PDF 后续单独制作。

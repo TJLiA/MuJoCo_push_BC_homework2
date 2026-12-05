@@ -51,12 +51,12 @@ def dev():
 def demo(args):
     from .experiment import Desk, controller
     if args.video:
-        from .movie import FINAL, FPS, H, W, clip, decode, mujoco, writer
+        from .movie import FINAL, FPS, clip, decode, writer
         if args.video.resolve() == FINAL:
             raise ValueError("提交视频由 video 命令生成，请另选回放路径")
         env = Desk()
-        with mujoco.Renderer(env.model, height=H, width=W) as renderer, writer(args.video) as send:
-            result = clip(env, renderer, send, args.policy, args.seed, 9)
+        with writer(args.video) as send:
+            result = clip(env, send, args.policy, args.seed, 9)
         print(decode(args.video, 9 * FPS))
         return result
     return Desk().rollout(controller(args.policy), args.seed)

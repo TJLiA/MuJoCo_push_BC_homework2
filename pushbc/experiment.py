@@ -1,5 +1,7 @@
 """整回合示范、监督训练、闭环对照与汇总。"""
 import csv
+import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -63,9 +65,9 @@ class Policy:
     def __call__(self, obs):
         x = (obs - self.mean) / self.scale
         for w, b in self.layers[:-1]:
-            x = np.tanh(x @ w + b)
+            x = np.tanh(np.einsum("...i,ij->...j", x, w) + b)
         w, b = self.layers[-1]
-        return np.clip((x @ w + b) * LIMIT, -LIMIT, LIMIT)
+        return np.clip((np.einsum("...i,ij->...j", x, w) + b) * LIMIT, -LIMIT, LIMIT)
 
 
 def train():
@@ -75,7 +77,14 @@ def train():
 
     MODELS.mkdir(exist_ok=True)
     rows = []
-    with np.load(DATA) as data, threadpool_limits(limits=1):
+    with np.load(DATA) as data, threadpool_limits(limits=1), warnings.catch_warnings():
+        # Accelerate 在本机对有限矩阵也会设置浮点告警标志。每轮显式检查数值，
+        # 并在导出后用非 BLAS 的前向计算复核整份验证集。
+        if sys.platform == "darwin":
+            warnings.filterwarnings("ignore", category=RuntimeWarning,
+                                    module=r"sklearn\.utils\.extmath$",
+                                    message=r"(divide by zero|overflow|invalid value) encountered in matmul$")
+
         obs, act, offsets = data["obs"], data["act"], data["offsets"]
         assert list(data["seeds"]) == list(TRAIN) + list(VALID)
         val_start = offsets[len(TRAIN)]
@@ -92,17 +101,19 @@ def train():
                 model.partial_fit(x, act[:end] / LIMIT)
                 prediction = model.predict(xv) * LIMIT
                 mse = float(np.mean((prediction - act[val_start:]) ** 2))
+                if not np.isfinite([model.loss_, mse]).all():
+                    raise FloatingPointError(f"训练出现非有限数值：bc{count}，第 {epoch} 轮")
                 if mse < best:
                     best, chosen = mse, epoch
                     params = {f"w{i}": w.copy() for i, w in enumerate(model.coefs_)}
                     params.update({f"b{i}": b.copy() for i, b in enumerate(model.intercepts_)})
-                    expected = np.clip(prediction[:32], -LIMIT, LIMIT)
+                    expected = np.clip(prediction, -LIMIT, LIMIT)
                 if epoch - chosen >= 12:
                     break
             np.savez_compressed(MODELS / f"bc{count}.npz", mean=scaler.mean_,
                                 scale=scaler.scale_, features=FEATURES, **params)
             policy = Policy(f"bc{count}")
-            np.testing.assert_allclose(policy(obs[val_start:val_start + 32]), expected,
+            np.testing.assert_allclose(policy(obs[val_start:]), expected,
                                        atol=1e-10)
             rows.append(dict(policy=f"bc{count}", train_episodes=count, train_steps=end,
                              validation_episodes=len(VALID), selected_epoch=chosen,
@@ -165,6 +176,8 @@ def result_text(rows, episodes):
         lines.append("本组固定种子上，成功率随示范增加而持平或上升。")
     else:
         lines.append("本组测试中，增加示范未带来单调的成功率改善。")
+    if errors[1] > errors[0] and errors[2] < errors[0]:
+        lines.append("30 条模型的平均误差略高于 10 条模型，100 条模型最低。增加示范对定位精度的改善并不单调。")
     failures = [r for r in episodes if not int(r["success"])]
     if failures:
         r = failures[0]

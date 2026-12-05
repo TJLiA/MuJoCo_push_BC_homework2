@@ -15,3 +15,4 @@ tmp/
 *.mp4
 !media/demo.mp4
 *.bundle
+mujoco-push-bc.zip
