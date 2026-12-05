@@ -57,13 +57,22 @@ Python 3.12.14，arm64，macOS-27.0-arm64-arm-64bit。
 
 <!-- /run -->
 
+## 面向读取者的最终验收
+
+- 路径 A：在独立签出中重新执行 `python3.12 -m venv .venv` 和 `python -m pip install -r requirements.txt`。本次受管终端使用 pip 本地缓存的 16 个原版 wheel 离线安装；恢复缓存中的 glfw 文件名时按包内双标签保留了 py2.py3。`pip check` 通过。全新环境未采集或训练前运行 `python -m pushbc demo --policy bc100 --seed 9000 --video tmp/one.mp4` 得到可解码的 9 秒回放，仿真 2.302 秒完成，终点误差 1.1725 mm。
+- 独立控制：额外将专家函数替换为“一旦调用就抛错”，同一 BC100 仍以相同结果完成。核对每个模型保存的均值和标准差，均与其专属训练子集相符。
+- 路径 B：在同一个新环境运行 `python -m pushbc all`。随后 `git diff --exit-code -- results models media` 成功，三个模型、四张 CSV、提交视频均与交付版本逐字节相同。运行日志随本次执行时间和环境占用刷新。
+- 逐行核对与单局复现：`python -m pushbc summary` 从 240 条记录重建汇总，`python -m pushbc verify` 核对四组初始场景相同、终点误差、成功计数、模型加载、文档相对链接及视频解码。另以种子 9041 实跑 BC10 / BC100，终点误差分别为 5.8444 / 1.6073 mm。
+- 视频：单独执行 `python -m pushbc video`，全片解码 925 帧，25 fps，37.0 秒，960×540，H.264/yuv420p，357,801 字节。检查了首、中、末帧以及专家和两个模型片段，画面、控制器标签、目标带、停稳和结尾表均清晰。重导前后 SHA-256 相同，为 `3dcfd8cce267bb45ae04dbb4b07dab3bcfa1a730d3c697543c9ff2d250e45aaf`。
+- Git：在独立签出中显式暂存并提交源码、README、运行日志、三个模型、四张 CSV 和一个 MP4。外发源码包通过 `git archive --format=zip --prefix=mujoco-push-bc/ HEAD` 生成，版本历史另存 Git bundle。外层 ZIP 与 bundle 不计入仓库文件数。
+
 ## 交付清单和空间
 
 场景、控制器、实验、视频和命令入口的路径与作用见 [README.md](README.md)。开发种子 7、100–119，训练种子 1000–1099，验证种子 2000–2019，测试种子 9000–9059，网络种子 42。直接依赖与已验证的间接依赖版本见 [requirements.txt](requirements.txt)。短片、示范、缓存、虚拟环境与逐帧图像列在 Git 忽略规则中。提交用视频路径单独放行。
 
 <!-- size -->
 
-项目交付文件共 19 个，内容合计 502,393 字节。虚拟环境单独占用 317,564 KiB（du -sk）。Git 数据库、外层 bundle、示范缓存和临时文件单独计算。
+项目交付文件共 19 个，内容合计 504,993 字节。虚拟环境单独占用 317,564 KiB（du -sk）。Git 数据库、外层 bundle、示范缓存和临时文件单独计算。
 
 <!-- /size -->
 
