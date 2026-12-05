@@ -15,6 +15,9 @@
 | 7 | `.venv/bin/python -m pushbc smoke` | 在导入 NumPy 时停止，尚未进入物理仿真。 |
 | 8 | 以基础 3.12 的 NumPy 执行独立断言，另用 ElementTree 解析 XML | 三个关节、两个速度执行器、时间步长、互斥种子集、1680 组专家输入的动作界限及侧向方向通过。手算样例验证汇总的成功率和全样本误差公式。样例未写入实验 CSV。 |
 | 9 | `.venv/bin/python -m pip install -r requirements.txt --retries 1 --timeout 5` | 仍无法解析 PyPI。 |
+| 10 | 以本机字体加载字幕并量测文字宽度，检查 Markdown 相对链接 | 中文字体可加载，两条长字幕在 960 像素画幅内，文档现有链接目标存在。 |
+| 11 | 在独立临时目录执行 `git init -b main`，明确暂存项目源码；执行 `git diff --cached --check`、`git commit`、`git bundle create` | 已创建源码提交。项目未发现已配置 Git 作者，提交使用仅限本次命令的 Coursework Workspace 和 coursework@localhost。未更改全局配置。 |
+| 12 | `git bundle verify`、`git clone -b main`、`git fsck --full`、对照克隆文件和原文件的字节内容 | 源码快照可以独立克隆。快照库分支 main，工作树干净，无 GitHub 远端。 |
 
 ## 实验执行记录
 
@@ -30,7 +33,7 @@
 
 <!-- size -->
 
-项目交付文件共 10 个，内容合计 42,182 字节。虚拟环境单独占用 12,728 KiB（du -sk）。Git 数据库、外层 bundle、示范缓存和临时文件单独计算。
+项目交付文件共 10 个，内容合计 44,134 字节。虚拟环境单独占用 12,728 KiB（du -sk）。Git 数据库、外层 bundle、示范缓存和临时文件单独计算。
 
 <!-- /size -->
 
@@ -47,4 +50,29 @@ python -m pushbc verify
 open media/demo.mp4
 ```
 
-源码快照保存在 `mujoco-push-bc.bundle` 时，可从相邻目录克隆它以获得普通 Git 工作区。在联网环境中完成实验后，应提交模型、CSV、视频和更新过的说明。若需发布，先确认 gh 登入的是自己的账号，再创建私有远端。命令见交接说明；私有仓库需另外给老师授予访问权限。
+## 本地 Git 和发布
+
+本目录中的 `mujoco-push-bc.bundle` 是完整 Git 源码快照。可用 `git bundle list-heads mujoco-push-bc.bundle` 查看提交哈希。在普通终端恢复本目录的 Git 元数据时，先确认仍无 .git，然后执行以下命令。mixed reset 保留磁盘上的文件，可在完成实验后再暂存新产物。
+
+```bash
+git init -b main
+git fetch ./mujoco-push-bc.bundle main
+git reset --mixed FETCH_HEAD
+git status --short --branch
+```
+
+也可以在相邻的空目录克隆：`git clone -o snapshot -b main ./mujoco-push-bc.bundle ../mujoco-push-bc`。这种方式会得到新的工作目录，按 README 的快速开始重建 .venv。
+
+**供实验通过后使用。** 先用 `git add` 明确纳入实际产物，检查文件清单，再提交。在安装 gh 并登录自己的 GitHub 账号、确认私有仓库名可用后，才运行创建命令。先前本机无 Git 作者配置，正式署名可在本项目中用 `git config user.name` 和 `git config user.email` 设置。
+
+```bash
+git add README.md RUN_LOG.md models/ results/ media/demo.mp4
+git diff --cached --stat
+git commit -m "保存行为克隆模型、闭环实验结果和演示视频"
+gh auth status
+gh repo create mujoco-push-bc --private --source=. --remote=origin --push
+git rev-parse HEAD
+git ls-remote origin refs/heads/main
+```
+
+本次尚未向 GitHub 创建仓库或推送。私有仓库需给老师访问权限；也可在最终提交后用 `git archive -o ../mujoco-push-bc.zip HEAD` 导出源码、模型、CSV 和视频。课程 PDF 后续单独制作。
