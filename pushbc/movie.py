@@ -10,11 +10,13 @@ import imageio_ffmpeg as ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .camera import HEIGHT as H, WIDTH as W, render
-from .experiment import RESULTS, controller, read_csv
-from .task import Desk, ROOT, REST_MPS, TOL_M
+from .camera import HEIGHT as H, WIDTH as W, Camera
+from .experiment import RESULTS, POLICIES, controller, read_csv
+from .task import Desk, ROOT, REST_MPS, TOL_M, TIMEOUT_S, SCENE_NAMES
 
 FPS = 25
+DURATION = 50
+DEMO_REVERSE, DEMO_SIDE = 42002, 42001
 FINAL = ROOT / "media/demo.mp4"
 LABEL = {"expert": "规则专家", "bc10": "行为克隆 · 10 条示范",
          "bc30": "行为克隆 · 30 条示范", "bc100": "行为克隆 · 100 条示范"}
@@ -85,8 +87,7 @@ def decode(path, frames, contact_sheet=None):
     finally:
         reader.close()
     if block_x:
-        dx = np.subtract(block_x, tip_x)
-        if block_x[-1] - block_x[0] < 30 or dx.min() > dx[0] - 10:
+        if block_x[-1] - block_x[0] < 30 or np.ptp(tip_x) < 30:
             raise ValueError("短片中未检测到接近与推移")
     size = path.stat().st_size
     if (count != frames or meta["size"] != (W, H) or meta["codec"] != "h264"
@@ -101,25 +102,34 @@ def decode(path, frames, contact_sheet=None):
                 resolution=f"{W}x{H}", codec=meta["codec"], bytes=size)
 
 
-def clip(env, send, policy_name, seed, seconds):
-    # 测量实际步数后，用同一种子再次闭环运行并按展示时长取帧。
+def clip(env, camera, send, policy_name, seed, seconds, view="desk", show_trail=False):
     policy = controller(policy_name)
     run = env.rollout(policy, seed)
-    indices = Counter(np.rint(np.linspace(0, run["steps"], seconds * FPS)).astype(int))
+    # 保留最后一小段静帧供阅读。每个运动帧都取自该控制器的闭环重放。
+    total = seconds * FPS
+    hold = total // 9
+    indices = Counter(np.rint(np.linspace(0, run["steps"], total - hold)).astype(int))
+    indices[run["steps"]] += hold
+    trail = []
 
     def frame(desk, idx):
+        if show_trail:
+            trail.append(np.array([*desk.data.qpos[:2], .009]))
         if idx not in indices:
             return
-        image = render(desk)
-        error_mm = 1000 * (desk.goal - desk.data.qpos[2])
+        image = camera.frame(desk, view, trail)
+        error = 1000 * (desk.goal - desk.data.qpos[2])
         speed = abs(desk.data.qvel[2])
-        status = "推头接近滑块" if desk.data.ncon == 0 else "接触推移"
-        if abs(error_mm) <= TOL_M * 1000 and speed <= REST_MPS:
+        status = "接近 / 绕行" if desk.data.ncon == 0 else "接触推移"
+        if abs(error) <= TOL_M * 1000 and speed <= REST_MPS:
             status = "目标区内停稳计时"
-        if idx == run["steps"] and run["success"]:
-            status = "已连续停稳 0.50 秒"
-        caption(image, LABEL[policy_name], f"场景 {seed}   /   仿真时刻 {desk.data.time:.2f} s",
-                f"{status}      目标 − 滑块  {error_mm:+.1f} mm      滑块速率  {1000 * speed:.1f} mm/s")
+        if idx == run["steps"]:
+            status = "完成，连续停稳 0.50 秒" if run["success"] else "达到时限"
+        heading = "俯视轨迹回放" if show_trail else SCENE_NAMES[desk.scenario]
+        caption(image, f"{heading}    /    {LABEL[policy_name]}",
+                f"种子 {seed}    仿真 {desk.data.time:.2f} s" +
+                ("    青线为推头中心的实测轨迹" if show_trail else ""),
+                f"{status}      有符号偏差 {error:+.1f} mm      滑块速率 {1000*speed:.1f} mm/s")
         for _ in range(indices[idx]):
             send(image)
 
@@ -128,21 +138,69 @@ def clip(env, send, policy_name, seed, seconds):
     return replay
 
 
-def result_card():
+def result_card(grouped):
     image = Image.new("RGB", (W, H), PANEL)
     draw = ImageDraw.Draw(image)
-    draw.text((54, 38), "相同测试起点上的闭环定位", font=font(36), fill=INK)
-    draw.text((56, 100), "各 60 局   /   全回合统计   /   误差取终点绝对值的均值",
-              font=font(22), fill=GREEN)
-    for x, label in [(56, "控制方式"), (530, "成功率"), (720, "平均误差")]:
-        draw.text((x, 173), label, font=font(23), fill=INK)
-    for i, r in enumerate(read_csv(RESULTS / "summary.csv")):
-        y = 224 + 58 * i
-        for x, label in [(56, LABEL[r["policy"]]), (530, f'{float(r["success_pct"]):.1f}%'),
-                         (720, f'{float(r["mean_final_abs_error_mm"]):.2f} mm')]:
-            draw.text((x, y), label, font=font(25), fill=INK)
-    draw.text((56, 475), "定位容差 ±10 mm，速度 ≤12 mm/s，连续保持 0.50 s。",
+    title = "三类起点，哪一类更难？" if grouped else "最终定位精度与完成率"
+    draw.text((48, 40), title, font=font(36), fill=INK)
+    subtitle = "每格为成功局数 / 30 局，相同的 90 个未见起点" if grouped else "误差覆盖全部 90 局，超时回合也纳入均值"
+    draw.text((50, 108), subtitle, font=font(22), fill=GREEN)
+    cols = (48, 464, 635, 800)
+    headers = ["控制方式", "正面", "侧向", "反侧"] if grouped else ["控制方式", "成功率", "平均误差", "误移局数"]
+    def row(y, cells, size):
+        for x, cell in zip(cols, cells):
+            draw.text((x, y), cell, font=font(size), fill=INK)
+    row(176, headers, 23)
+    rows = read_csv(RESULTS / ("by_scenario.csv" if grouped else "summary.csv"))
+    for i, name in enumerate(POLICIES):
+        selected = [r for r in rows if r["policy"] == name]
+        if grouped:
+            cells = [f"{r['successes']}/{r['episodes']}" for r in selected]
+        else:
+            r = selected[0]
+            cells = [f"{float(r['success_pct']):.1f}%", f"{float(r['mean_final_abs_error_mm']):.2f} mm",
+                     r["misplaced_episodes"]]
+        row(229 + i * 55, [LABEL[name], *cells], 24)
+    draw.text((48, 478), "定位 ±10 mm   /   速率 ≤12 mm/s   /   保持 0.50 s   /   时限 6 s",
               font=font(21), fill=GREEN)
+    return image
+
+
+def error_chart(env):
+    """两条曲线截至各自回合终点；采样点来自回放时的控制步。"""
+    image = Image.new("RGB", (W, H), PANEL)
+    draw = ImageDraw.Draw(image)
+    draw.text((48, 29), "同一起点：接近目标之后发生了什么？", font=font(34), fill=INK)
+    draw.text((50, 87), f"侧向种子 {DEMO_SIDE}    有符号偏差 = 目标 X − 滑块 X",
+              font=font(22), fill=GREEN)
+    traces = {}
+    for name in ("bc30", "bc100"):
+        points = []
+        def sample(desk, _step):
+            points.append((desk.data.time, (desk.goal - desk.data.qpos[2]) * 1000))
+        env.rollout(controller(name), DEMO_SIDE, frame=sample)
+        traces[name] = points
+    extent = max(abs(v) for points in traces.values() for _, v in points)
+    bound = max(25, int(np.ceil(extent / 25) * 25))
+    left, right, top, bottom = 105, 861, 171, 405
+    def project(t, v):
+        return left + t / TIMEOUT_S * (right - left), (top + bottom) / 2 - v / bound * (bottom - top) / 2
+    draw.rectangle((left, project(0, 10)[1], right, project(0, -10)[1]), fill=(44, 78, 66))
+    for v in (bound, 0, -bound):
+        y = project(0, v)[1]
+        draw.line((left, y, right, y), fill=(89, 109, 119))
+        draw.text((14, y - 12), f"{v:+d}", font=font(19), fill=INK)
+    for t in (0, 2, 4, 6):
+        draw.text((project(t, 0)[0] - 5, bottom + 8), f"{t} s", font=font(19), fill=INK)
+    draw.text((50, 138), "mm", font=font(18), fill=INK)
+    for (name, points), color, x in zip(traces.items(), (GREEN, (255, 164, 88)), (440, 635)):
+        xy = [project(t, v) for t, v in points]
+        draw.line(xy, fill=color, width=4)
+        ex, ey = xy[-1]
+        draw.ellipse((ex-5, ey-5, ex+5, ey+5), fill=color)
+        draw.text((x, 134), name.upper(), font=font(23), fill=color)
+    draw.text((48, 478), "绿带为 ±10 mm；负值表示推过目标。曲线终点是成功或超时时刻。",
+              font=font(21), fill=INK)
     return image
 
 
@@ -152,27 +210,33 @@ def make_video(path=FINAL, smoke=False):
     env = Desk()
     with tempfile.TemporaryDirectory(dir=path.parent) as directory:
         tmp = Path(directory) / path.name
-        with writer(tmp) as send:
+        with Camera(env.model) as camera, writer(tmp) as send:
             if smoke:
-                run = clip(env, send, "expert", 7, 3)
-                if (not run["success"] or run["peak_normal_N"] <= 0
-                        or run["block_end_m"] - run["block_start_m"] < .06):
+                run = clip(env, camera, send, "expert", 602, 3)
+                if (not run["success"] or not run["first_left_contact_s"] or
+                        run["peak_normal_N"] <= 0 or run["block_end_m"] - run["block_start_m"] < .06):
                     raise RuntimeError(run)
                 print(run)
                 duration = 3
             else:
-                env.reset(9000)
-                intro = caption(render(env), "两轴桌面机器人推块定位",
-                                "蓝色推头对准橙块左侧，沿导轨向右推移",
-                                "让滑块顶面的中心线停在绿色目标带内，并连续停稳半秒。")
+                env.reset(DEMO_REVERSE)
+                intro = caption(camera.frame(env), "两轴桌面机器人推块定位",
+                                "蓝色推头绕到橙块左面，沿导轨把中心线推入绿色目标带",
+                                "原生 MuJoCo 相机     /     三类起点     /     专家示范与行为克隆")
                 for _ in range(4 * FPS):
                     send(intro)
-                for name, seed in [("expert", 9000), ("bc100", 9000), ("bc100", 9001)]:
-                    clip(env, send, name, seed, 9)
-                end = result_card()
-                for _ in range(6 * FPS):
-                    send(end)
-                duration = 37
+                clip(env, camera, send, "expert", DEMO_REVERSE, 8)
+                clip(env, camera, send, "bc30", DEMO_REVERSE, 8)
+                clip(env, camera, send, "bc30", DEMO_REVERSE, 8, "top", True)
+                clip(env, camera, send, "bc100", DEMO_SIDE, 6)
+                chart = error_chart(env)
+                for _ in range(5 * FPS):
+                    send(chart)
+                for grouped, seconds in ((True, 5), (False, 6)):
+                    card = result_card(grouped)
+                    for _ in range(seconds * FPS):
+                        send(card)
+                duration = DURATION
         meta = decode(tmp, duration * FPS)
         tmp.replace(path)
     return meta

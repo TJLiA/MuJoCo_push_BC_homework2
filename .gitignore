@@ -16,3 +16,4 @@ tmp/
 !media/demo.mp4
 *.bundle
 mujoco-push-bc.zip
+/RUN_LOG.md

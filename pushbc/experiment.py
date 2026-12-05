@@ -6,12 +6,13 @@ from pathlib import Path
 
 import numpy as np
 
-from .task import Desk, FEATURES, HOLD_S, LIMIT, REST_MPS, ROOT, TIMEOUT_S, TOL_M, expert
+from .task import Desk, FEATURES, HOLD_S, LIMIT, REST_MPS, ROOT, TIMEOUT_S, TOL_M, SCENARIOS, SCENE_NAMES, expert
 
-TRAIN = range(1000, 1100)
-VALID = range(2000, 2020)
-TEST = range(9000, 9060)
-DEV = range(100, 120)
+TRAIN = range(30000, 30100)
+VALID = range(33000, 33030)
+TEST = range(42000, 42090)
+DEV = range(600, 630)
+TASK_VERSION = "three-approaches-v1"
 SIZES = (10, 30, 100)
 POLICIES = ("expert", "bc10", "bc30", "bc100")
 DATA = ROOT / "data/demonstrations.npz"
@@ -23,7 +24,7 @@ def write_csv(path, rows):
     rows = list(rows)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, rows[0].keys())
+        writer = csv.DictWriter(file, rows[0].keys(), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -49,7 +50,8 @@ def collect():
         offsets.append(len(obs))
     DATA.parent.mkdir(exist_ok=True)
     np.savez_compressed(DATA, obs=obs, act=act, offsets=offsets, seeds=seeds,
-                        features=FEATURES)
+                        features=FEATURES, task_version=TASK_VERSION,
+                        scenarios=[SCENARIOS[seed % 3] for seed in seeds])
     print(f"{DATA.name}: {len(seeds)} episodes, {len(obs)} steps")
 
 
@@ -57,6 +59,8 @@ class Policy:
     """只加载数值数组。观测标准化、两层 tanh 和线性输出均来自训练。"""
     def __init__(self, name):
         with np.load(MODELS / f"{name}.npz", allow_pickle=False) as file:
+            if "task_version" not in file or file["task_version"].item() != TASK_VERSION:
+                raise ValueError("模型不属于当前三类起点实验，请重新训练")
             if list(file["features"]) != list(FEATURES):
                 raise ValueError("模型观测字段不匹配")
             self.mean, self.scale = file["mean"], file["scale"]
@@ -86,6 +90,7 @@ def train():
                                     message=r"(divide by zero|overflow|invalid value) encountered in matmul$")
 
         obs, act, offsets = data["obs"], data["act"], data["offsets"]
+        assert data["task_version"].item() == TASK_VERSION
         assert list(data["seeds"]) == list(TRAIN) + list(VALID)
         val_start = offsets[len(TRAIN)]
         for count in SIZES:
@@ -111,7 +116,7 @@ def train():
                 if epoch - chosen >= 12:
                     break
             np.savez_compressed(MODELS / f"bc{count}.npz", mean=scaler.mean_,
-                                scale=scaler.scale_, features=FEATURES, **params)
+                                scale=scaler.scale_, features=FEATURES, task_version=TASK_VERSION, **params)
             policy = Policy(f"bc{count}")
             np.testing.assert_allclose(policy(obs[val_start:]), expected,
                                        atol=1e-10)
@@ -142,51 +147,48 @@ def evaluate():
     summarize()
 
 
-def aggregate(episodes):
+def aggregate(episodes, grouped=False):
     rows = []
     for name in POLICIES:
-        runs = [r for r in episodes if r["policy"] == name]
-        if sorted(int(r["seed"]) for r in runs) != list(TEST):
+        policy_runs = [r for r in episodes if r["policy"] == name]
+        if sorted(int(r["seed"]) for r in policy_runs) != list(TEST):
             raise ValueError(f"{name} 测试种子不完整")
-        successes = sum(int(r["success"]) for r in runs)
-        errors = [float(r["final_abs_error_mm"]) for r in runs]
-        rows.append(dict(policy=name, episodes=len(runs), successes=successes,
-                         success_pct=100 * successes / len(runs),
-                         mean_final_abs_error_mm=float(np.mean(errors)),
-                         pos_tol_mm=TOL_M * 1000, max_speed_mps=REST_MPS,
-                         hold_s=HOLD_S, timeout_s=TIMEOUT_S))
+        for scene in SCENARIOS if grouped else ("all",):
+            runs = [r for r in policy_runs if scene == "all" or r["scenario"] == scene]
+            successes = [r for r in runs if int(r["success"])]
+            rows.append(dict(policy=name, scenario=scene, episodes=len(runs),
+                             successes=len(successes), success_pct=100*len(successes)/len(runs),
+                             mean_final_abs_error_mm=np.mean([float(r["final_abs_error_mm"]) for r in runs]),
+                             mean_success_time_s=(np.mean([float(r["elapsed_s"]) for r in successes])
+                                                  if successes else ""),
+                             misplaced_episodes=sum(int(r["misplaced"]) for r in runs),
+                             pos_tol_mm=TOL_M*1000, max_speed_mps=REST_MPS,
+                             hold_s=HOLD_S, timeout_s=TIMEOUT_S))
     return rows
 
 
 def result_text(rows, episodes):
-    lines = ["| 控制器 | 成功回合 / 总数 | 成功率 | 全回合平均终点误差 |",
-             "|---|---:|---:|---:|"]
+    lines = ["| 控制器 | 正面 | 侧向 | 反侧 | 总成功 / 90 | 成功率 | 全回合平均误差 | 成功局平均用时 | 误移局数 |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    groups = aggregate(episodes, grouped=True)
     for r in rows:
-        lines.append(f'| {r["policy"]} | {r["successes"]} / {r["episodes"]} | '
-                     f'{r["success_pct"]:.1f}% | {r["mean_final_abs_error_mm"]:.2f} mm |')
-    def trend(values, unit):
-        return " → ".join(f"{v:.2f}{unit}" for v in values)
+        cells = [f"{s['successes']}/{s['episodes']}" for s in groups if s["policy"] == r["policy"]]
+        sec = r['mean_success_time_s']
+        time_str = f"{sec:.2f} s" if sec != "" else "—"
+        lines.append(f"| {r['policy']} | " + " | ".join(cells) +
+                     f" | {r['successes']}/90 | {r['success_pct']:.1f}% | "
+                     f"{r['mean_final_abs_error_mm']:.2f} mm | {time_str} | {r['misplaced_episodes']} |")
     rates = [r["success_pct"] for r in rows[1:]]
     errors = [r["mean_final_abs_error_mm"] for r in rows[1:]]
-    lines += ["", f"从 10 条增加到 30、100 条示范，成功率依次为 {trend(rates, '%')}，"
-              f"全回合平均终点误差依次为 {trend(errors, ' mm')}。"]
-    if rates[0] == rates[1] == rates[2]:
-        lines.append("三个模型的成功率持平。")
-    elif all(a <= b for a, b in zip(rates, rates[1:])):
-        lines.append("本组固定种子上，成功率随示范增加而持平或上升。")
-    else:
-        lines.append("本组测试中，增加示范未带来单调的成功率改善。")
-    if errors[1] > errors[0] and errors[2] < errors[0]:
-        lines.append("30 条模型的平均误差略高于 10 条模型，100 条模型最低。增加示范对定位精度的改善并不单调。")
+    trend = "逐档提高" if rates[0] < rates[1] < rates[2] else "未逐档严格提高"
+    lines += ["", f"在这 90 个配对起点上，随示范从 10 条增到 30、100 条，成功率{trend}。"
+              + "三组的平均终点误差依次为 " + "、".join(f"{v:.2f} mm" for v in errors) + "。"]
     failures = [r for r in episodes if not int(r["success"])]
     if failures:
         r = failures[0]
-        delta = 1000 * (float(r["goal_m"]) - float(r["block_end_m"]))
-        side = "左" if delta > 0 else "右"
-        contact = "出现过法向接触力" if float(r["peak_normal_N"]) > 0 else "全程未检测到法向接触力"
-        lines += ["", f'失败回放：`python -m pushbc demo --policy {r["policy"]} --seed {r["seed"]}`。'
-                  f'该局{contact}，超时时滑块位于目标{side}侧 {abs(delta):.2f} mm，'
-                  f'速度大小 {float(r["final_speed_mps"]):.4f} m/s，未完成连续停稳判定。']
+        contact = "曾从左面接触" if r["first_left_contact_s"] else "未从左面接触"
+        lines += ["", f"可复现的超时局：`python -m pushbc demo --policy {r['policy']} --seed {r['seed']}`。"
+                  f"{SCENE_NAMES[r['scenario']]}，{contact}，终点误差 {float(r['final_abs_error_mm']):.1f} mm。"]
     return "\n".join(lines)
 
 
@@ -202,4 +204,5 @@ def summarize():
     episodes = read_csv(RESULTS / "episodes.csv")
     rows = aggregate(episodes)
     write_csv(RESULTS / "summary.csv", rows)
+    write_csv(RESULTS / "by_scenario.csv", aggregate(episodes, grouped=True))
     replace_section(ROOT / "README.md", "results", result_text(rows, episodes))

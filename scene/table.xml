@@ -1,34 +1,71 @@
-<mujoco model="two-axis rail pusher">
+<mujoco model="Cartesian pusher on a linear rail">
   <compiler angle="degree"/>
   <option timestep="0.002" integrator="implicitfast"/>
   <visual>
     <global offwidth="960" offheight="540"/>
-    <quality shadowsize="2048"/>
-    <headlight diffuse=".45 .45 .45" ambient=".4 .4 .4"/>
+    <quality shadowsize="1024" offsamples="0"/>
+    <headlight diffuse=".36 .36 .36" ambient=".42 .42 .42"/>
+    <rgba haze=".10 .14 .18 1"/>
   </visual>
+  <asset>
+    <texture name="sky" type="skybox" builtin="gradient" rgb1=".22 .29 .35" rgb2=".08 .10 .13" width="64" height="384"/>
+    <material name="bed" rgba=".31 .38 .42 1" specular=".20" shininess=".45"/>
+    <material name="alloy" rgba=".70 .76 .78 1" specular=".48" shininess=".65"/>
+    <material name="frame" rgba=".12 .17 .20 1" specular=".27"/>
+    <material name="blue" rgba=".025 .43 .84 1" specular=".38"/>
+  </asset>
   <default>
     <joint type="slide" limited="true"/>
-    <geom type="box" contype="0" conaffinity="0"/>
+    <geom type="box" contype="0" conaffinity="0" material="frame"/>
     <velocity kv="20" ctrlrange="-.16 .16" forcerange="-5 5"/>
   </default>
   <worldbody>
-    <light pos="-.3 -.35 .9" dir=".2 .3 -1" directional="true"/>
-    <camera name="desk" pos="-.02 -.48 .69" xyaxes="1 0 0  0 .82 .57" fovy="26"/>
-    <geom name="desk_top" pos="0 0 -.018" size=".35 .16 .018" rgba=".27 .34 .41 1"/>
-    <geom pos="0 .027 .001" size=".32 .002 .001" rgba=".65 .74 .79 1"/>
-    <geom pos="0 -.027 .001" size=".32 .002 .001" rgba=".65 .74 .79 1"/>
-    <body name="goal" mocap="true" pos=".15 0 .003">
-      <geom size=".01 .055 .001" rgba=".18 .92 .40 1"/>
+    <light pos="-.30 -.35 .9" dir=".28 .32 -.91" directional="true" diffuse=".82 .80 .75"/>
+    <camera name="desk" pos=".086 -.55 .60" xyaxes=".985 .173 0  -.126 .718 .685" fovy="31"/>
+    <camera name="top" pos="-.025 0 .83" xyaxes="1 0 0 0 1 0" fovy="28"/>
+    <geom type="plane" pos="0 0 -.052" size="2 2 .04" rgba=".18 .21 .24 1"/>
+    <geom pos="0 0 -.030" size=".333 .184 .018"/>
+    <geom pos="0 0 -.009" size=".325 .177 .009" material="bed"/>
+    <!-- Base X ways and the two edges of the passive block rail. -->
+    <geom pos="0 -.147 .009" size=".303 .006 .006" material="alloy"/>
+    <geom pos="0 .147 .009" size=".303 .006 .006" material="alloy"/>
+    <geom pos="0 -.025 .003" size=".283 .002 .003" material="alloy"/>
+    <geom pos="0 .025 .003" size=".283 .002 .003" material="alloy"/>
+    <replicate count="27" offset=".020 0 0">
+      <geom pos="-.260 -.109 .0008" size=".0006 .003 .0005" rgba=".71 .77 .78 1"/>
+    </replicate>
+    <replicate count="2" offset=".594 0 0">
+      <replicate count="2" offset="0 .294 0">
+        <geom pos="-.297 -.147 .016" size=".009 .014 .012"/>
+        <geom type="cylinder" pos="-.297 -.147 .029" size=".003 .0015" material="alloy"/>
+      </replicate>
+    </replicate>
+    <body name="goal" mocap="true" pos=".15 0 .005">
+      <geom size=".01 .054 .001" rgba=".16 .88 .34 1"/>
     </body>
-    <body name="pusher" pos="0 0 .026">
+    <!-- The cross slide rides on X. Its blue tool moves along the beam on Y. -->
+    <body name="bridge">
       <joint name="x" axis="1 0 0" range="-.30 .28" damping=".10"/>
-      <joint name="y" axis="0 1 0" range="-.12 .12" damping=".10"/>
-      <geom name="tip" type="cylinder" size=".014 .023" mass=".09" contype="1" conaffinity="2" rgba=".16 .66 1 1"/>
+      <inertial pos="-.027 0 .056" mass=".035" diaginertia=".0002 .00002 .0002"/>
+      <geom pos="-.027 0 .082" size=".006 .151 .006" material="alloy"/>
+      <geom pos="-.027 0 .076" size=".007 .151 .002"/>
+      <replicate count="2" offset="0 .294 0">
+        <geom pos="-.027 -.147 .047" size=".009 .010 .031"/>
+        <geom pos="-.027 -.147 .020" size=".018 .012 .005" material="alloy"/>
+      </replicate>
+      <body name="pusher" pos="0 0 .026">
+        <joint name="y" axis="0 1 0" range="-.12 .12" damping=".10"/>
+        <inertial mass=".09" pos="0 0 0" diaginertia=".00004 .00004 .00003"/>
+        <geom pos="-.026 0 .061" size=".010 .014 .009" material="blue"/>
+        <geom pos="-.013 0 .067" size=".018 .007 .004" material="alloy"/>
+        <geom type="cylinder" pos="0 0 .041" size=".005 .022" material="alloy"/>
+        <geom name="tip" type="cylinder" size=".014 .023" contype="1" conaffinity="2" material="blue"/>
+      </body>
     </body>
     <body name="slider" pos="0 0 .022">
       <joint name="rail" axis="1 0 0" range="-.18 .29" damping="1.25" frictionloss=".025"/>
-      <geom name="block" size=".023 .021 .018" mass=".10" contype="2" conaffinity="1" rgba=".99 .49 .10 1"/>
-      <geom pos="0 0 .0185" size=".0015 .019 .0006" rgba=".19 .12 .09 1" mass=".0001"/>
+      <geom name="block" size=".023 .021 .018" mass=".10" contype="2" conaffinity="1" rgba="1 .41 .055 1"/>
+      <geom pos="0 0 .0185" size=".0015 .019 .0006" rgba=".16 .10 .06 1" mass=".0001"/>
     </body>
   </worldbody>
   <actuator>
