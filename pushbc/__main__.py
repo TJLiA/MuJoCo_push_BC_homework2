@@ -16,7 +16,7 @@ def parser():
         ("smoke", "临时 3 秒视频、接触位移与解码验证"),
         ("dev", "开发集专家检验"), ("collect", "生成整回合专家示范"),
         ("train", "训练三组行为克隆策略"), ("evaluate", "统一闭环测试并汇总"),
-        ("summary", "从逐回合 CSV 重新汇总"), ("video", "导出提交用视频"),
+        ("summary", "从逐回合 CSV 重新汇总"), ("video", "导出仿真结果视频"),
         ("verify", "核对模型独立执行、原始 CSV、视频及文档链接"),
         ("all", "按顺序执行所有实验并记录结果")]:
         sub.add_parser(name, help=desc)
@@ -53,7 +53,7 @@ def demo(args):
     if args.video:
         from .movie import FINAL, FPS, Camera, clip, decode, writer
         if args.video.resolve() == FINAL:
-            raise ValueError("提交视频由 video 命令生成，请另选回放路径")
+            raise ValueError("media/demo.mp4 由 video 命令生成，请另选单局回放路径")
         env = Desk()
         with Camera(env.model) as camera, writer(args.video) as send:
             result = clip(env, camera, send, args.policy, args.seed, 9)
@@ -67,7 +67,7 @@ def video():
     from .movie import make_video
     m = make_video()
     replace_section(ROOT / "README.md", "video",
-                    f'[观看提交视频](media/demo.mp4) · H.264 · {m["seconds"]:.1f} 秒 · '
+                    f'[仿真结果视频](media/demo.mp4) · H.264 · {m["seconds"]:.1f} 秒 · '
                     f'{m["resolution"]} · {m["bytes"]:,} 字节。')
     return m
 
@@ -123,7 +123,7 @@ def record_sizes():
     files = [ROOT / name for name in (".gitignore", "README.md", "requirements.txt")]
     files.extend(file for pattern in dirs for file in ROOT.glob(pattern))
     total = sum(file.stat().st_size for file in files)
-    size_text = f"项目交付文件共 {len(files)} 个，内容合计 {total:,} 字节。"
+    size_text = f"项目文件共 {len(files)} 个，内容合计 {total:,} 字节。"
     venv = ROOT / ".venv"
     if venv.is_dir():
         size_kib = int(subprocess.check_output(["du", "-sk", str(venv)], text=True).split()[0])

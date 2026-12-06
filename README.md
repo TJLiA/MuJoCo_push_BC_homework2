@@ -4,7 +4,7 @@
 
 <!-- video -->
 
-[观看提交视频](media/demo.mp4) · H.264 · 50.0 秒 · 960x540 · 1,252,860 字节。
+[仿真结果视频](media/demo.mp4) · H.264 · 50.0 秒 · 960x540 · 1,252,860 字节。
 
 <!-- /video -->
 
@@ -27,23 +27,22 @@
 
 ## 快速开始
 
-在 VS Code 打开本 README 所在目录，用集成终端执行。推荐 macOS ARM64、Python 3.12。首次安装命令如下；本机也可直接使用已有的 .venv。
+实验环境为 macOS ARM64 和 Python 3.12。在项目根目录创建虚拟环境并安装依赖。已有环境可直接用 `source .venv/bin/activate` 激活。
 
 ```bash
-PY312="$(command -v python3.12 || echo "$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3.12")"
-"$PY312" -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-**路径 A · 直接用已训练的模型演示。** 从磁盘加载 [BC30](models/bc30.npz)，在反侧起点独立运行一局，显示力峰值、终点偏差和耗时，并导出 9 秒的固定机位回放。去掉 `--video tmp/one.mp4` 即可只运行物理与控制。
+**运行已训练的模型。** 以下命令加载 BC30，在反侧起点独立运行一局，输出接触力峰值、终点偏差和耗时，并导出 9 秒的固定机位回放。去掉 `--video tmp/one.mp4` 即可只运行物理与控制。[模型参数](models/bc30.npz)
 
 ```bash
 python -m pushbc demo --policy bc30 --seed 42002 --video tmp/one.mp4
 open tmp/one.mp4
 ```
 
-**路径 B · 从头复现。** 环境激活后，一条命令依次执行原生短片、专家开发验证、采集、训练、统一测试、汇总、正式成片与验收。
+**复现实验。** `all` 依次检查仿真接触与渲染、验证规则专家、采集示范、训练三个策略、运行闭环测试、汇总指标，并导出和校验结果视频。
 
 ```bash
 python -m pushbc all
@@ -90,11 +89,11 @@ open media/demo.mp4
 | 最终测试集 | 42000–42089 | 90 |
 | 网络与批次随机种子 | 42 | 共用 |
 
-## 如何读结果和视频
+## 结果分析
 
-成功率看是否持续停稳，终点误差看最后差多少。成功局用时的分母随策略而异，结合成功次数一起读。为了识别侧向或反侧绕行中的误碰，每局额外记录首次有正法向力的接触时刻，以及首次左面接触时刻。左面判定为有正法向力且接触点 X 位于滑块中心左侧至少 20 mm；在到达这一时刻以前累计相对起点的最大绝对位移。如果始终没有从左面接触就统计到回合结束。
+成功率衡量滑块在目标带内持续停稳的比例。终点绝对误差覆盖全部回合，平均完成时间仅统计成功回合。为了识别侧向或反侧绕行中的误碰，每局额外记录首次有正法向力的接触时刻，以及首次左面接触时刻。左面判定为有正法向力且接触点 X 位于滑块中心左侧至少 20 mm；在到达这一时刻以前累计相对起点的最大绝对位移。如果始终没有从左面接触就统计到回合结束。
 
-**一个能当场解释的反例。** BC100 的验证动作 MSE 为 0.0000734 (m/s)²，低于 BC30 的 0.0001410 (m/s)²。闭环中，BC100 在 90 局里都成功从左侧接触，最后却全部超过目标右边界。以侧向种子 42001 为例，仿真 2.00 秒时滑块已过目标 8.6 mm，仍以 34.7 mm/s 向右运动，网络给出的 X 指令仍向右，约 37.2 mm/s。到 6 秒时超出目标 82.82 mm。BC30 同一起点最后距离目标只有 0.91 mm。100 条训练轨迹的 13,782 个观测中，目标偏差最小为 +0.786 mm，没有出现越过目标后的负偏差。BC100 一旦过推就进入了示范未覆盖的状态。这解释了为什么验证 MSE 没有检验到这种纠偏能力；具体是哪一项特征导致最初制动不足，仍需单独实验。
+**侧向起点的过推（种子 42001）。** BC100 的验证动作 MSE 为 0.0000734 (m/s)²，低于 BC30 的 0.0001410 (m/s)²。闭环中，BC100 在 90 局里都成功从左侧接触，最后却全部超过目标右边界。以侧向种子 42001 为例，仿真 2.00 秒时滑块已过目标 8.6 mm，仍以 34.7 mm/s 向右运动，网络给出的 X 指令仍向右，约 37.2 mm/s。到 6 秒时超出目标 82.82 mm。BC30 同一起点最后距离目标只有 0.91 mm。100 条训练轨迹的 13,782 个观测中，目标偏差最小为 +0.786 mm，没有出现越过目标后的负偏差。BC100 一旦过推就进入了示范未覆盖的状态。这解释了为什么验证 MSE 没有检验到这种纠偏能力；具体是哪一项特征导致最初制动不足，仍需单独实验。
 
 ```bash
 python -m pushbc demo --policy bc30 --seed 42001
@@ -118,7 +117,7 @@ python -m pushbc demo --policy bc100 --seed 42001
 | results/expert_dev.csv、training.csv | 专家开发验证、各模型训练步数与验证损失 | python -m pushbc dev / train |
 | results/episodes.csv | 同起点四个控制器的 360 局 | python -m pushbc evaluate |
 | results/summary.csv、by_scenario.csv | 总体和分场景指标 | python -m pushbc summary |
-| media/demo.mp4 | 提交视频 | python -m pushbc video |
+| media/demo.mp4 | 仿真与实验结果视频 | python -m pushbc video |
 
 ```bash
 python -m pushbc smoke
@@ -130,5 +129,3 @@ python -m pushbc summary
 python -m pushbc video
 python -m pushbc verify
 ```
-
-课堂演示时可先播放反侧绕行，再在相同 seed 上切换 expert、bc10 和 bc100，最后打开分场景表与对应的逐回合记录。课程截止为北京时间 2026 年 12 月 8 日前，课程 PDF 后续另行制作。可提交源码压缩包；使用私有 GitHub 仓库时需给老师访问权限。
